@@ -1,0 +1,117 @@
+---
+title: "panel-eda"
+author: "Susan Yousuf"
+date: "2026-11-17"
+output:
+  pdf_document:
+    toc: true
+  html_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+#| label: load libraries and data
+
+library(tidyverse)
+library(plm)
+panel_data <- read.csv("data/wage_training_panel.csv")
+```
+
+```{r}
+#| label: wage_panel_data summary stats
+summary(panel_data)
+```
+
+```{r}
+#| label: check ever_trained workers
+
+n_distinct(panel_data$ever_trained)
+summary(panel_data$ever_trained)
+sum(panel_data$ever_trained, na.rm = T)
+sum(!is.na(panel_data$ever_trained))
+sum(!is.na(panel_data$worker_id))
+mean(!panel_data$ever_trained)
+```
+Ever_trained is binary. 2 distinct outcomes for ever_trained variable, it's binary 1/yes 0/no. Total of 5,568 workers in the ever_trained column. 5764800 works in the  Mean of ever trained is .58 meaning about 58% were trained and 42% were never trained during the panel. !panel_data$ever_trained = 42% never trained during the panel. 
+
+### 1.0 Construct a measure of event time relative to each worker's own year they received training. adoption year: event_time = year_index ~ training_year. This should be missing or undefined, fr the never-trained workers. 
+
+```{r}
+#| results: hide
+#| label: event_time_training
+
+panel_data <- panel_data %>% 
+  mutate(event_time = if_else(ever_trained == 1, year_index - training_year, NA_real_))
+
+panel_data$event_time
+
+```
+
+```{r}
+#| results: hide
+#| label: check event_time for ever_trained == 0
+
+df <- panel_data %>%
+  select(event_time, ever_trained) %>%
+  group_by(ever_trained == 0)
+df
+```
+
+### 2.0, Create a dummy variable for every event-time value from -4 to 4 except -1, which will serve as your reference period. Make sure each of these dummies equals 0 (not missing) for the never-trained workers. 
+
+```{r}
+#| label: dummy_event_time
+
+panel_data[paste0("dummy_et_", 
+                  c("m4", "m3", "m2", "n0", "p1", "p2", "p3", "p4"))] <- sapply(c(-4, -3, -2, 0, 1, 2, 3, 4), \(k) as.integer(panel_data$ever_trained == 1 & panel_data$event_time == k)) 
+
+# # # wrong approach ...<- as.integer(panel_data$event_time >= -4 & panel_data$event_time <= 4 & panel_data$event_time != -1)
+
+```
+
+```{r}
+#| results: hide
+#| label: never_trained_check
+panel_data[panel_data$ever_trained == 0, ]
+```
+
+### 3.0, Regress wage_income on all of these event-time dummies plus worker and year fixed effects. Interpret the coef on the event-time dummies. What do you conclude form the pre-period coef and their SE? What about the post-period coef and SE? What do you conclude about the efects of training on wages?
+
+```{r}
+#| label: fe_worker_year_model
+pdata <- pdata.frame(panel_data, index = c("worker_id", "year"))
+
+twoway_fe <- plm(wage_income ~ dummy_et_m4 + dummy_et_m3 + dummy_et_m2 + dummy_et_n0 + dummy_et_p1 + dummy_et_p2 + dummy_et_p3 + dummy_et_p4, data = pdata, model = "within", effect = "twoways")
+summary(twoway_fe)
+
+```
+
+Pre period coefficients dummy_et_m4-dummy_et_m2 all have a p-value > 0.05 so there’s no evidence that they’re significant. 
+Post period coefficients dummy_et_n0 have very small p-values and positive slopes. If the event time was -1, after training, wages were higher by $1,637 at 0t. Estimated wages were higher by $1,908 at 1t, and then for event time 2t-4t the estimate drops slightly and the standard error increases while p gets slightly larger. 
+But overall the post period estimates suggest a positive effect on higher wages after training and the most reliable estimate with the smallest standard error at event time 0t of 154.7. There appears to be an initial spike in increased wages at event time 0t and 1t but the drop for subsequent post period years suggests that more is at play and this isn’t a definitive causal relationship. 
+
+### 4.0, plot coef with their CI and event times. 
+```{r}
+#| label: ggplot_event_time 
+
+library(ggplot2)
+dftw <- data.frame(time = c(-4, -3, -2, 0, 1, 2, 3, 4), b = coef(twoway_fe), se = sqrt(diag(vcov(twoway_fe))))
+
+ggplot(dftw, aes(time, b)) + geom_point() +
+  geom_errorbar(aes(ymin = b - 1.96 * se, ymax = b + 1.96 * se))
+```
+
+```{r}
+#| label: plot 
+
+
+ggplot(dftw, aes(time, b)) + labs(title = "pre and post period training effect on wages") + geom_point() +
+  geom_errorbar(aes(ymin = b - 1.96 * se, ymax = b + 1.96 * se))
+```
+
+### AI-use
+I did not use AI for this assignment. I did, however, reference R's help documentation, this work on the plm package (https://cran.r-project.org/web/packages/plm/vignettes/A_plmPackage.html) in particular, and course material. 
