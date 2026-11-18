@@ -108,7 +108,6 @@ ggplot(dftw, aes(time, b)) + geom_point() +
 ```{r}
 #| label: plot 
 
-
 ggplot(dftw, aes(time, b)) + labs(title = "pre and post period training effect on wages") + geom_point() +
   geom_errorbar(aes(ymin = b - 1.96 * se, ymax = b + 1.96 * se))
 ```
