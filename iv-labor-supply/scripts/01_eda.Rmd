@@ -1,0 +1,152 @@
+---
+title: "01_eda"
+author: "Susan Yousuf"
+date: "2026-11-19"
+output: 
+  html_document:
+    mathjax: default 
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+### first steps
+```{r}
+#| label: loading-packages
+#| warning: false 
+#| message: false
+
+library(tidyverse) 
+library(here)
+library(skimr)
+library(haven)
+library(AER) # ivreg() 
+library(ivreg)
+library(fixest)
+```
+
+```{r}
+#| label: reading-data
+
+labsupply_effects <- read_dta("../data/raw/labor_supply.dta")
+```
+
+```{r}
+#| label: view-labsupply_effects
+
+dim(labsupply_effects)
+glimpse(labsupply_effects)
+head(labsupply_effects)
+names(labsupply_effects)
+```
+
+- one row is one mom
+- there are 16 column variables: age2ndk (age of second oldest kid), 
+multi2nd (2nd birth was twins), 
+sex2ndk (sex of second born 0=boy, 1=girl), 
+twin1st (1st birth twin), 
+aged (dads age in years), 
+agek (oldest kids age in years), 
+agem (age of mom in years), 
+faminc (family income), 
+hours_mom_worked (), 
+kidcount (kids born to mom), 
+mom_earned_income (), 
+samesex (first and second kids are same gender), 
+sexk (sex of 1st born 0=boy, 1=girl), 
+state (2 digit state code), 
+weeks_mom_worked (), 
+yearschm (moms years of school). 
+- df was .dta (stata df file type), and stata stores numbers as doubles so every numeric column shows up as dbl in r. so I see variable types as dbl but mostly numeric and binary 1/0. there is one NA from this quick preview in the aged col. 
+- the labor supply description pdf includes three variable names that are not present in the dataframe: WEEK89M,  HOUR89M, and INCOMEM1 which include data from "in 89". perhaps the hours_mom_worked, mom_earned_income, and weeks_mom_worked variables overlap with these but are renamed and have updated information from a more recent year, not sure. 
+
+```{r}
+#| label: check-variable-values-and-descriptions
+
+# Columns with value labels (codes like 1 = "Yes")
+names(labsupply_effects)[sapply(labsupply_effects, haven::is.labelled)]
+
+# Variable descriptions, if the .dta has them
+sapply(labsupply_effects, function(x) attr(x, "label"))
+```
+
+- the .dta file has variable labels (descriptions) but no value labels. seen above...
+
+```{r}
+#| label: checking-missing-data 
+
+colSums(is.na(labsupply_effects))
+
+skim(labsupply_effects)
+```
+- the data includes 108,870 NA values for aged. this means that there are either unreported age in years for 108,870 moms or this number of moms are single or could be in a same-sex relationship so this variable becomes obsolete to them. 
+- if I drop missing rows, how many observations do I lose? would this be a problem? 
+
+```{r}
+#| label: more-checks
+
+sum(labsupply_effects$agek < labsupply_effects$AGE2NDK, na.rm = TRUE) 
+
+range(labsupply_effects$weeks_mom_worked, na.rm = TRUE)
+range(labsupply_effects$yearschm, na.rm = TRUE)
+
+table(labsupply_effects$yearschm)
+summary(labsupply_effects$weeks_mom_worked)
+
+
+```
+
+- agek is >= AGE2NDK. this means, there are no values where the age of the oldest kids is less than the age of the second oldest kid. 
+- the range of weeks worked per year for mother is 0-52. this makes sense. 
+- the range for number of years of school for mother is 1-17. i guess this would mean that the highest level of education would be a one-year masters program? or 5 years total of secondary level education?
+- table and summary looked at further below with figures.
+
+```{r}
+#| label: plot-yearschm
+
+hist(labsupply_effects$yearschm)
+
+dev.copy(png, here("output", "figures", "hist_yearschm.png"))
+dev.off() 
+```
+- the majority of moms in the dataset had 10 years of school (211610), followed by 11 years of school (136265), 14 years of school (90446), and 12 and 15 years are close (31482 and 28693). this is important to consider the distribution of years of education as you'd expect mothers with higher education to go back to work after having children or perhaps they stay at home? let's see.
+
+
+```{r}
+#| label: plot-weeks_mom_worked
+
+hist(labsupply_effects$weeks_mom_worked, breaks = 52)
+dev.copy(png, here("output", "figures", "hist_weeks_mom_worked.png"))
+dev.off() 
+```
+
+- 31% of mom didn't work so 1st quartile is 0. 3rd quartile and max are 52 meaning about 32% worked all year. the mean weeks worked per year is 28.1 which is below the median of 36 because the large number of those 31% who didn't work pull it down. 
+
+### summary stats 
+```{r}
+#| label: summary-stats
+
+skim(labsupply_effects)
+summary(labsupply_effects)
+
+labsupply_effects %>%
+  select(hours_mom_worked, weeks_mom_worked, mom_earned_income, kidcount)
+```
+
+```{r}
+#| label: OLS 
+
+ols_lse <- lm(outcome ~ treatment + controls, data = labsupply_effects)
+
+# first stage 
+ols <- lm(treatment ~ instrument + controls, data = labsupply_effects)
+  - check F-stat on the instrument (rule of thumb: > 10)
+- **IV / 2SLS:**
+ivreg(outcome ~ treatment + controls | instrument + controls, data = labsupply_effects)
+  - `summary(model, diagnostics = TRUE)` gives weak instrument + Wu-Hausman tests
+- **Hausman:** compare OLS vs. IV. Ask myself what the null hypothesis is, and what rejecting it would mean.
+
+```
+

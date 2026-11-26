@@ -1,0 +1,104 @@
+---
+title: "instrumental-variables-hw4"
+author: "Susan Yousuf"
+date: "2026-11-26"
+output: 
+  pdf_document:
+    toc: true
+  html_document:
+    toc: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+#| label: libraries-and-data
+#| message: false 
+#| warning: false
+
+library(AER)
+library(sandwich)
+library(lmtest)
+library(haven)
+library(car)
+
+oregon_data <- read_dta("../data/oregon.dta")
+```
+```{r}
+#| label: oregon-hins-data
+
+oregon_data$health_good <- as.numeric(oregon_data$health_good)
+oregon_data$medicaid <- as.numeric(oregon_data$medicaid)
+oregon_data$lottery <- as.numeric(oregon_data$lottery)
+oregon_data$age <- as.numeric(oregon_data$age)
+oregon_data$female <- as.numeric(oregon_data$female)
+oregon_data$english <- as.numeric(oregon_data$english)
+oregon_data$black <- as.numeric(oregon_data$black)
+oregon_data$hispanic <- as.numeric(oregon_data$hispanic)
+oregon_data$white <- as.numeric(oregon_data$white)
+
+oregon_data$educ_categ <- addNA(factor(oregon_data$educ))
+levels(oregon_data$educ_categ) <- c("Less than HS", "HS or GED", "Vocational or 2-yr degree", "4-yr degree", "Missing")
+
+```
+
+### 1.0, Estimate the OLS relationship between Medicaid enrollment and self-rated health, and
+interpret the meaning and significance of the coefficient on Medicaid.
+
+```{r}
+#| label: ols-medicaid-health
+ols <- lm(health_good ~ medicaid + factor(numhh) + age + female + english + educ_categ + black + hispanic + white, data = oregon_data)
+
+coeftest(ols, vcov = vcovCL, cluster = ~household_id, type = "HC1")
+```
+The estimated medicaid coefficient is -0.0064 with a SE of 0.0072, suggesting being on medicaid is associated with a 0.64 lower chance of selecting their health is good, very good, or excellent. It's important to note that the p-value > 0.05 (0.373) which suggests this estimate isn't statistically significant alone and the estimate might be over or understating the effect of treatment. 
+
+### 2.0, Estimate the first stage of an instrumental variables model, using lottery selection as an
+instrument for enrollment in Medicaid. Implement and interpret a test of the strength of the
+instrument.
+
+```{r}
+#| label: tsls-fs
+
+tsls_fs <- lm(medicaid ~ lottery + factor(numhh) + age + female + english + educ_categ + black + hispanic + white, data = oregon_data) 
+
+coeftest(tsls_fs, vcov = vcovCL, cluster = ~household_id, type = "HC1")
+
+linearHypothesis(tsls_fs, "lottery = 0", vcov = vcovCL(tsls_fs, cluster = ~household_id, type = "HC1"))
+
+
+
+```
+Here we see the coefficient estimate of lottery is 0.302 with a standard error of 0.0058 which implies that there is a 30.2 point higher chance that winning the lottery is associated with higher odds of medicaid enrollment. of winning the lottery and being in enrolled in medicaid. Lottery's p-value is very small suggesting this is a statistically significant result and the null should be rejected. The test of strength provides Fstatistic of 2675.4 < 2.2e-16 which is greater than 10, indicating that the lottery selection is relevant in its relationship with medicaid enrollment and the respondents self reported health status. 
+
+### 3.0, Estimate the IV (2SLS) model. Interpret the IV estimate and its difference from the OLS
+estimate. What does the difference suggest about who enrolls in Medicaid?
+
+```{r}
+#| label: tsls-second
+tsls <- ivreg(health_good ~ medicaid + factor(numhh) + age + female + english + educ_categ + black + hispanic + white |
+                lottery + factor(numhh) + age + female + english + educ_categ + black + hispanic + white, data = oregon_data)
+
+coeftest(tsls, vcov = vcovCL, cluster = ~household_id, type = "HC1")
+
+```
+Here we see a major difference in estimates compared to the OLS coefficient estimates. This suggests a 15.69 point higher chance of self reporting health status good or better when enrolled in medicaid. The p-value is very small suggesting this effect is signficient and the null should be rejected. In this model the estimate on medicaid jumps from -0.0064 to 0.1569, going from statistically insignificant to significant. This underscores unobserved factors played a role in medicaid enrollment, e.g. individuals who seek out medicaid may have underlying health issues and would be more likely to claim their health as worse than good. OLS doesn't account for this bias. 
+
+
+### 4.0, Implement and interpret the Hausman test of the endogeneity of Medicaid enrollment for
+self-rated health.
+
+```{r}
+#| label: hausman-test
+
+vars <- c("health_good", "medicaid", "lottery", "numhh", "age", "female", "english", "educ_categ", "black", "hispanic", "white", "household_id")
+oregon_df <- na.omit(oregon_data[, vars])
+
+tsls_df <- ivreg(health_good ~ medicaid + factor(numhh) + age + female + english + educ_categ + black + hispanic + white |
+                   lottery + factor(numhh) + age + female + english + educ_categ + black + hispanic + white, data = oregon_df)
+
+summary(tsls_df, vcov = function(x) vcovCL(x, cluster = oregon_df$household_id, type = "HC1"), diagnostics = TRUE)$diagnostics
+```
+The Hausman test results give an F-statistic of 65.85 with df1=1 and df2=23120 and a p-value < 0.001. The Durbin-Wu-Hausman test compare our OLS estimate to our IV estimate and checks whether medicaid has open back doors also known as endogeneity that make OLS inconsistent. The results confirm that we reject the null hypothesis that medicaid is exogenous and supports that unobserved factors play a role in medicaid enrollment and a respondents self reported health status as good or better. 

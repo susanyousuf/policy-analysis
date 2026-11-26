@@ -1,0 +1,200 @@
+---
+title: "Instrumental Variables: Children and Mothers' Labor Supply"
+subtitle: "PUAD 672, in-class exercise"
+output:
+  html_document:
+    theme: readable
+    highlight: tango
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE, comment = "")
+knitr::opts_knit$set(root.dir = "/Users/marcotte/Dropbox/Teaching/Fall 2026/in class data exercise")
+options(width = 100, scipen = 6)
+
+# install.packages(c("haven", "fixest"))
+library(haven)
+library(fixest)
+```
+
+## The question
+
+We will study how having additional children affects mothers' labor supply, using Census PUMS data. The data and idea come from Angrist and Evans (1998). The sample is restricted to mothers with at least two children, so the question is: conditional on having two kids, how does having another kid affect how much a mother works?
+
+The outcomes are:
+
+1. Weeks a mother worked in the year (`weeks_mom_worked`)
+2. Her earned income from work (`mom_earned_income`)
+
+The treatment is `kidcount`, the total number of children.
+
+Family size is not randomly assigned. Women who have more children may differ from those who don't in preferences for market work, bargaining power, or labor market opportunities. OLS therefore confounds the effect of children with these unobserved attributes.
+
+## Setup
+
+We control for the mother's age, the age of her oldest child, the mother's education, state fixed effects, and an indicator for whether information on the father was reported.
+
+We use the `fixest` package throughout. Its formulas have up to three parts, separated by `|`: the regressors, the fixed effects, and the IV first stage, as in `y ~ controls | state | kidcount ~ samesex`.
+
+```{r data}
+df <- read_dta("labor_supply.dta") |> zap_labels()
+
+df$dad_reported <- as.integer(!is.na(df$aged))
+
+summary(df[c("weeks_mom_worked", "mom_earned_income", "kidcount", "samesex")])
+```
+
+```{r means, include = FALSE}
+mean_w <- mean(df$weeks_mom_worked, na.rm = TRUE)
+```
+
+## Step 1: OLS
+
+`| state` absorbs the state fixed effects, so the state coefficients are not printed. This is the equivalent of Stata's `areg ..., absorb(state)`. Note that `fixest` clusters by the fixed effect by default; `vcov = "iid"` gives conventional standard errors, matching `areg`.
+
+```{r ols}
+ols_weeks <- feols(weeks_mom_worked ~ kidcount + agem + agek + yearschm + dad_reported | state,
+                   data = df, vcov = "iid")
+summary(ols_weeks)
+```
+
+```{r, include = FALSE}
+b_ols_w <- coef(ols_weeks)["kidcount"]
+```
+
+Each additional child is associated with `r sprintf("%.2f", abs(b_ols_w))` fewer weeks worked per year. The estimate is highly significant, thanks to a very large sample. Relative to the mean of `r sprintf("%.1f", mean_w)` weeks, the association is large.
+
+**Question for class:** Why might this overstate the causal effect of children on weeks worked?
+
+## Step 2: The instrument
+
+Angrist and Evans propose `samesex`: whether a mother's first two children are the same sex. The argument has two parts:
+
+- **Relevance:** parents with two boys or two girls are more likely to try for a third child.
+- **Exclusion:** sex mix is essentially random, and it affects labor supply only through family size.
+
+Relevance can be checked in the data. Exclusion cannot.
+
+## Step 3: The logic of IV (let's implement first stage manually)
+
+IV uses only the variation in `kidcount` that comes from `samesex`. Two regressions carry the logic.
+
+**First stage:** does the instrument move the treatment?
+
+```{r first-stage}
+fs <- feols(kidcount ~ samesex + agem + agek + yearschm + dad_reported | state,
+            data = df, vcov = "hetero")
+summary(fs)
+wald(fs, keep = "^samesex$")
+```
+
+```{r, include = FALSE}
+b_fs <- coef(fs)["samesex"]
+F_fs <- wald(fs, keep = "^samesex$", print = FALSE)$stat
+```
+
+Mothers whose first two children are the same sex have `r sprintf("%.3f", b_fs)` more children, on average. The F-statistic on the instrument is `r format(round(F_fs), big.mark = ",")`, far above the rule-of-thumb threshold of 10. The instrument is strong.
+
+**Reduced form:** does the instrument affect the outcome?
+
+```{r reduced-form}
+rf <- feols(weeks_mom_worked ~ samesex + agem + agek + yearschm + dad_reported | state,
+            data = df, vcov = "hetero")
+summary(rf)
+```
+
+```{r, include = FALSE}
+b_rf <- coef(rf)["samesex"]
+```
+
+Mothers whose first two children are the same sex work `r sprintf("%.3f", abs(b_rf))` fewer weeks. Since sex mix is as good as random, this is a causal effect of the instrument, but it is not the effect we want. It is diluted, because `samesex` changes family size for only some mothers.
+
+**The IV estimate is the ratio:** reduced form divided by first stage.
+
+```{r wald-ratio}
+cat("IV estimate = reduced form / first stage =", sprintf("%.3f", b_rf / b_fs), "\n")
+```
+
+Scaling the effect of the instrument on weeks by the effect of the instrument on children gives the effect of one additional child.
+
+**Two-stage least squares as a 2-step procedure.** Equivalently, predict `kidcount` from the first stage and use the prediction in place of the actual value.
+
+```{r manual-2sls}
+df$kidcount_hat <- NA
+df$kidcount_hat[obs(fs)] <- fitted(fs)    # fitted values include the state effects
+
+step2 <- feols(weeks_mom_worked ~ kidcount_hat + agem + agek + yearschm + dad_reported | state,
+               data = df, vcov = "iid")
+summary(step2)
+```
+
+The coefficient matches the ratio above. The standard errors are wrong, though: the second stage treats `kidcount_hat` as data rather than as an estimate. So, we use packaged IV estimators (here, `feols` with an IV part; in Stata, `ivregress`) to get them right.
+
+## Step 4: IV with `feols`
+
+The third part of the formula, `kidcount ~ samesex`, tells `feols` to instrument `kidcount` with `samesex`. The output labels the instrumented coefficient `fit_kidcount`.
+
+```{r iv}
+iv_weeks <- feols(weeks_mom_worked ~ agem + agek + yearschm + dad_reported | state |
+                    kidcount ~ samesex,
+                  data = df, vcov = "hetero")
+
+etable(ols_weeks, iv_weeks, keep = "kidcount", digits = 3,
+       headers = c("OLS", "IV"), fitstat = ~ n)
+```
+
+```{r, include = FALSE}
+b_iv_w <- coef(iv_weeks)["fit_kidcount"]
+```
+
+The IV estimate is `r sprintf("%.2f", b_iv_w)` weeks per child: still a substantial decline, but smaller than the OLS estimate of `r sprintf("%.2f", b_ols_w)`. OLS likely overstates the causal effect. One explanation: women more committed to the labor market are also less likely to have more children.
+
+**Instrument strength.** `ivwald1` is the first-stage F-statistic, computed with the model's robust variance; `ivf1` is the conventional version.
+
+```{r strength}
+fitstat(iv_weeks, ~ ivwald1 + ivf1)
+```
+
+**Test of endogeneity (Hausman).** The null is that `kidcount` is exogenous, so that OLS and IV estimate the same thing. The regression-based version adds the first-stage residual to the OLS model; a significant coefficient on the residual means `kidcount` is endogenous. With robust standard errors, this matches Stata's robust `estat endogenous`. `fixest` also reports the conventional Wu-Hausman test.
+
+```{r hausman}
+df$v_hat <- NA
+df$v_hat[obs(fs)] <- resid(fs)
+
+cf_weeks <- feols(weeks_mom_worked ~ kidcount + v_hat + agem + agek + yearschm + dad_reported | state,
+                  data = df, vcov = "hetero")
+coeftable(cf_weeks)["v_hat", ]
+
+fitstat(iv_weeks, ~ wh)
+```
+
+The p-value is below 0.05. OLS and IV differ enough that we should be concerned about endogeneity, and we prefer the IV estimate.
+
+## Step 5: Earned income
+
+```{r income}
+ols_inc <- feols(mom_earned_income ~ kidcount + agem + agek + yearschm + dad_reported | state,
+                 data = df, vcov = "iid")
+
+iv_inc <- feols(mom_earned_income ~ agem + agek + yearschm + dad_reported | state |
+                  kidcount ~ samesex,
+                data = df, vcov = "hetero")
+
+etable(ols_inc, iv_inc, keep = "kidcount", digits = "r0",
+       headers = c("OLS", "IV"), fitstat = ~ n)
+
+cf_inc <- feols(mom_earned_income ~ kidcount + v_hat + agem + agek + yearschm + dad_reported | state,
+                data = df, vcov = "hetero")
+coeftable(cf_inc)["v_hat", ]
+```
+
+```{r, include = FALSE}
+b_ols_y <- coef(ols_inc)["kidcount"]
+b_iv_y  <- coef(iv_inc)["fit_kidcount"]
+```
+
+The pattern repeats. OLS implies each additional child reduces earnings by about $`r format(round(abs(b_ols_y)), big.mark = ",")`; IV implies about $`r format(round(abs(b_iv_y)), big.mark = ",")`. The larger OLS estimate suggests the observed relationship partly reflects a higher propensity to have large families among women with lower earnings potential.
+
+The first stage is identical to the one above, so the instrument is equally strong here. But the IV standard error is large, and the endogeneity test does not reject the null that OLS and IV are equal. A difference in point estimates is not, by itself, evidence of endogeneity.
+
+IV uses only the portion of the variance in kidcount that we can model with samesex, about 0.3% of the total, and that is why its standard error is so much larger than the OLS standard error.
