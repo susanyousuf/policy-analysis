@@ -35,3 +35,26 @@ head(y3)
 # mathscore mean is 404.7, min 309, max 479
 # readscore mean is 408, min 292, max 503
 
+y4 <- readxl::read_xlsx("data/raw/bcps_district_scores_2011-12.xlsx")
+summary(y4)
+head(y4)
+# 2011-2012 includes same 4 variables but only 205 observations 
+# which is substantially less than the previous SY 
+# grade appears to be 7 and 8
+# mathscore mean is 408.5, min 345, max 479
+# readscore mean is 406, min 334, max 478 
+
+# 08-09 with 494 obs grade 6 only 
+# 09-10 with 705 obs grade 6 and 7
+# 10-11 with 680 obs grade 6, 7, and 8
+# 11-12 with 205 obs grade 7 and 8 
+
+y1 %>% count(grade)
+y2 %>% count(grade)
+y3 %>% count(grade)
+y4 %>% count(grade)
+
+# 08-09 grade 6 n = 494 
+# 09-10 grade 6 n = 240 and grade 7 n = 465
+# 10-11 grade 6 n = 4, grade 7 n = 226, grade 8 n = 450
+# 11-12 grade 7 n = 4 and grade 8 n = 201
