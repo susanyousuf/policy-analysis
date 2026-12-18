@@ -58,3 +58,28 @@ y4 %>% count(grade)
 # 09-10 grade 6 n = 240 and grade 7 n = 465
 # 10-11 grade 6 n = 4, grade 7 n = 226, grade 8 n = 450
 # 11-12 grade 7 n = 4 and grade 8 n = 201
+
+#n_distinct(id) will give me unique students
+n_distinct(y1$id)
+n_distinct(y2$id)
+n_distinct(y3$id)
+n_distinct(y4$id)
+
+# 494 and 705 and 680 and 205 
+
+#count(id) will give me observation counts per student 
+#intersect(id) will give me students appearing in both datasets 
+nrow(y1)
+nrow(y2)
+nrow(y3)
+nrow(y4)
+
+# ID vector count elements
+length(y1$id)
+length(y2$id)
+length(y3$id)
+length(y4$id)
+length(intersect(y1$id, y2$id))
+length(intersect(y2$id, y3$id))
+length(intersect(y3$id, y4$id))
+
